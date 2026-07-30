@@ -1,0 +1,72 @@
+menu "LoRa trunk"
+
+    config BITLE_LORA_DIAGNOSTIC_SMOKE
+        bool "Transmit LoRa diagnostic smoke packets"
+        depends on IDF_TARGET_ESP32S3
+        default n
+        help
+            Test-only mode. First transmit three spaced synthetic broadcasts
+            that exercise same-medium forwarding, then after an authenticated
+            v3 neighbor is discovered transmit addressed packets spanning one
+            through five fragments, followed by successful recovery probes
+            that exercise balanced-to-stable link adaptation. Flash exactly
+            one test node with this enabled and leave receiving nodes on the
+            normal build. Never enable it in deployed firmware.
+
+    config BITLE_LORA_DIAGNOSTIC_QUIET
+        bool "Restrict LoRa TX to controlled diagnostic traffic"
+        depends on IDF_TARGET_ESP32S3
+        default n
+        help
+            Test-only mode for controlled PHY comparisons. Suppresses normal
+            LoRa announcements, permits one compatibility beacon per node,
+            and limits data to marked diagnostic probes. Packet controls
+            remain enabled. Enable it on every node in a coding-rate or power
+            measurement. Never enable it in deployed firmware.
+
+    choice BITLE_LORA_REGION
+        prompt "Default LoRa regional profile"
+        depends on IDF_TARGET_ESP32S3
+        default BITLE_LORA_REGION_US915
+
+        config BITLE_LORA_REGION_US915
+            bool "US915 (902-928 MHz)"
+
+        config BITLE_LORA_REGION_EU868
+            bool "EU868 (863-870 MHz)"
+    endchoice
+
+    config BITLE_LORA_DEFAULT_SF
+        int "Default LoRa spreading factor"
+        depends on IDF_TARGET_ESP32S3
+        range 7 12
+        default 10
+
+    config BITLE_LORA_CODING_RATE
+        int "LoRa coding-rate denominator (4/x)"
+        depends on IDF_TARGET_ESP32S3
+        range 5 8
+        default 5
+        help
+            Global interoperable PHY setting. Every node on a trunk must use
+            the same value. Link adaptation never changes coding rate for one
+            peer; coordinated CR4/6 and CR4/7 test builds may override this
+            default on every participating board.
+
+    config BITLE_LORA_PREAMBLE_SYMBOLS
+        int "LoRa preamble symbols"
+        depends on IDF_TARGET_ESP32S3
+        range 8 64
+        default 16
+
+    config BITLE_LORA_DIAGNOSTIC_SUPPRESS_TX_DONE_ONCE
+        bool "Suppress one TX_DONE event to exercise recovery"
+        depends on BITLE_LORA_DIAGNOSTIC_SMOKE
+        default n
+        help
+            Test-only fault injection. The LoRa task ignores its first TX_DONE
+            event so the independent software watchdog must reset the radio
+            and return it to continuous RX. Never enable it in deployed
+            firmware.
+
+endmenu
