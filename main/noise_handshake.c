@@ -1470,6 +1470,16 @@ static void process_announce_event(const noise_event_t *evt)
             if (is_direct) {
                 bitchat_time_consider_peer_announce(evt->timestamp_ms,
                                                     ident.is_infra, ident.is_authoritative);
+                /* Opportunistic link-quality upgrade for confirmed Bitle-to-
+                 * Bitle links only: request LE Coded PHY once an authenticated
+                 * announce (not a bare BLE heuristic) shows the direct peer on
+                 * this link is another relay, not a phone. Phone links never
+                 * carry is_infra, so this never touches them. The LoRa trunk
+                 * handle has no BLE PHY concept (its "PHY" is the SX1262's own
+                 * spreading factor), so it is explicitly excluded. */
+                if (ident.is_infra && !bitle_link_is_broadcast(conn_handle)) {
+                    bitchat_ble_request_coded_phy(conn_handle);
+                }
             }
         }
         if (is_direct) {

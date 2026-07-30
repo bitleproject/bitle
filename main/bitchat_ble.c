@@ -32,6 +32,15 @@ static uint16_t s_tx_val_handle;
 static bool s_host_synced;
 static uint8_t s_own_addr_type;
 
+/* Coded-PHY request outcome for one connection. Attempted at most once per
+ * link: an immediate local decline or an async accept/reject both settle it,
+ * since neither our controller's support nor the peer's changes mid-session. */
+typedef enum {
+    BITLE_CODED_PHY_NOT_REQUESTED = 0,
+    BITLE_CODED_PHY_PENDING,
+    BITLE_CODED_PHY_SETTLED,
+} bitle_coded_phy_state_t;
+
 typedef struct {
     bool in_use;
     bool subscribed;
@@ -41,6 +50,7 @@ typedef struct {
     uint16_t svc_end_handle;
     ble_addr_t peer_addr;
     uint64_t connected_at_ms;
+    bitle_coded_phy_state_t coded_phy_state;
 } ble_conn_state_t;
 
 static ble_conn_state_t s_connections[BITLE_BLE_MAX_CONNECTIONS];
@@ -548,6 +558,24 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
                  event->mtu.conn_handle, event->mtu.value);
         return 0;
 
+    case BLE_GAP_EVENT_PHY_UPDATE_COMPLETE: {
+        ble_conn_state_t *state = find_conn(event->phy_updated.conn_handle);
+        if (state) {
+            /* Settled either way: a decline here is a normal, expected
+             * outcome (peer or local controller lacks/declines Coded PHY),
+             * not a fault — never retried for this link. */
+            state->coded_phy_state = BITLE_CODED_PHY_SETTLED;
+        }
+        if (event->phy_updated.status == 0) {
+            ESP_LOGI(TAG, "conn=%u PHY updated tx=%u rx=%u", event->phy_updated.conn_handle,
+                     event->phy_updated.tx_phy, event->phy_updated.rx_phy);
+        } else {
+            ESP_LOGD(TAG, "conn=%u PHY update declined status=%d; link continues on current PHY",
+                     event->phy_updated.conn_handle, event->phy_updated.status);
+        }
+        return 0;
+    }
+
     default:
         return 0;
     }
@@ -716,4 +744,30 @@ esp_err_t bitchat_ble_send(uint16_t conn_handle, const uint8_t *data, size_t len
         return ESP_FAIL;
     }
     return ESP_OK;
+}
+
+void bitchat_ble_request_coded_phy(uint16_t conn_handle)
+{
+    ble_conn_state_t *state = find_conn(conn_handle);
+    if (!state || state->coded_phy_state != BITLE_CODED_PHY_NOT_REQUESTED) {
+        return; /* no such link, or already requested/settled for it */
+    }
+    state->coded_phy_state = BITLE_CODED_PHY_PENDING;
+    /* BLE_GAP_LE_PHY_CODED_ANY leaves the coding scheme (S=2 vs S=8) to the
+     * Link Layer rather than asserting one we cannot enforce through this
+     * API — the host can only express a PHY preference, not dictate the
+     * coding scheme used for a given packet. An immediate non-zero rc here
+     * means our own controller declined the request outright (e.g. Coded
+     * PHY unsupported on this build); settle immediately rather than wait
+     * for an event that will never arrive. A successful rc only means the
+     * PHY Update procedure was kicked off — BLE_GAP_EVENT_PHY_UPDATE_COMPLETE
+     * (above) reports whether the peer actually accepted it. */
+    int rc = ble_gap_set_prefered_le_phy(conn_handle,
+                                         BLE_GAP_LE_PHY_CODED_MASK,
+                                         BLE_GAP_LE_PHY_CODED_MASK,
+                                         BLE_GAP_LE_PHY_CODED_ANY);
+    if (rc != 0) {
+        ESP_LOGD(TAG, "conn=%u coded PHY request declined locally rc=%d", conn_handle, rc);
+        state->coded_phy_state = BITLE_CODED_PHY_SETTLED;
+    }
 }
